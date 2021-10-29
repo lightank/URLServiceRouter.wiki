@@ -1,12 +1,29 @@
 
 移动端的代码随着义务、技术栈的发展，逐渐演变成跨APP、组件、技术栈（比如：flutter）等的庞大工程，各业务线各类服务怎么交互变成一个大问题，需要找到他们的共同点才能解决这个问题。
 
+## 现状
+
+- 目前 iOS App 间交互用的 [URL Schemes](https://developer.apple.com/library/archive/featuredarticles/iPhoneURLScheme_Reference/Introduction/Introduction.html#//apple_ref/doc/uid/TP40007899-CH1-SW1)、升级版的 [Universal Links](https://developer.apple.com/documentation/xcode/allowing-apps-and-websites-to-link-to-your-content) 均是基于 URL
+- 移动端在设计的时候同样需要考虑 Web/Mweb，而这两端天然的基于 URL。每个可访问的路径基本对应一个业务，而业务是多端同时实现的。
+- 跨APP、端、技术栈的情况下，无法传递自定义对象，只支持基础类型，跟URL类似
+- 路由至少要兼容URL
+
+路由要解耦，但解耦是必须要做的事，所以这里不打算对解耦进行讨论。因为无论用什么样的解耦方法，最终仍然要回到解决具体业务问题上来，如何解决好这些问题才是路由的核心功能。在确定解决方案时，从一个开发者角度出发，我们希望它能尽量做到：直观、简单、易用。
+
+业务本身是个流程，会同时被多端实现，也就是说跟具体实现的编程语言是无关的（换编码语言并不影响业务，这也是我们为什么能换技术栈进行重构），同时对业务的各项处理（比如：数据获取、跳转页面等）应该也是个流程，整体设计流程应该是抽象的，不得依赖某个编程语言的某个特有功能。
+
+综上，我们得到设计要求：
+- 能解决具体业务需求（现有、未来）。
+- 抽象、通用，各端各类编程语言均能实现。
+
+目前移动端 app 的外部交互基于 URL，如果业务也有 Web 版，那么也绕不开 URL。而 URL 本身就有足够的通用性。如果路由用其它方式实现，同时必须兼容 URL，要做好兼容 URL，也得做好解析流程，同时维护两套并不明智。所以在开发路由模块时，建议从 URL 解析入手。
+
 ## 开发者想要的
 
-1. 如果把不同组件当成单独的服务器，那么通过 rpc 调用，将整个过程封装成一个请求，提供url、参数来调用服务并返回我想要的结果（如果有的话），这么看的话，跟普通http请求类似了，我们将这个过程称之为：服务调用
-2. 要想做到rpc调用，就得抹平各组件的差异性，封装成一个对象，我们称之为：服务
-3. 服务可以一对多个外部链接，同时支持回调
-4. 服务需要注册到一个管理器中，我们称之为：服务路由器，它提供服务调用的nodeTree，同时提供服务注册功能
+1. 如果把不同组件当成单独的服务器，那么通过 rpc 调用，将整个过程封装成一个请求，提供url、参数来调用服务并返回我想要的结果（如果有的话），这么看的话，跟普通http请求类似了，我们将这个过程称之为：服务调用。
+2. 要想做到rpc调用，就得抹平各组件的差异性，封装成一个对象，我们称之为：服务。
+3. 服务可以一对多个外部链接，同时支持回调。
+4. 服务需要注册到一个管理器中，我们称之为：服务路由器，它提供服务调用的 nodeTree，同时提供服务注册功能。
 5. 外部调用（https、scheme等）只能通过服务路由器来查找对应的内部服务并调用，内部服务的调用过程跟外部调用完全不同，可以更灵活的实现，比如：支持对象
 
 ## 我的方案：高自由度的nodeTree + RPC
@@ -23,67 +40,3 @@ url 路径解析方案大同小异，最终都会构建一个 nodetree，用于�
 1. 单次服务调用封装成一个请求对象，并由它来告知开发者请求的结果跟服务回调
 
 上述整个过程应该抽象成一个协议，开发者可以自由实现，以满足不同业务需求。
-
-## 如何使用
-
-假设：
-
-- 一个真实世界服务器里，正式服务器是：`www.realword.com`，测试服务器是：`.realword.io`
-- `http://china.realword.io/owner/<owner_id>/info`代表要取`owner_id`的身份信息
-
-注册服务
-
-```swift
-URLServiceRouter.shared.register(service: URLOwnerInfoService())
-```
-
-注册deeplink
-
-```swift
-URLServiceRouter.shared.registerNode(from: "<https://www.realword.com/owner/>") { (node) in
-	// 注册前序解析器，拿掉后面的id
-	node.registe(parser: URLServiceNoramlParser(parserType: .pre, parseBlock: { (nodeParser, request, currentNode, decision) in
-		var nodeNames = request.nodeNames
-		if let first = nodeNames.first, first.isPureInt {
-			request.merge(params: ["id": nodeNames.remove(at: 0)], from: nodeParser)
-			request.replace(nodeNames: nodeNames, from: nodeParser)
-		}
-		decision.next()
-	}))
-}
-
-URLServiceRouter.shared.registerNode(from: "<https://www.realword.com/owner/info>") { (node) in
-	// 注册后序解析器，返回想要执行的服务名称
-	node.registe(parser: URLServiceNoramlParser(parserType: .pre, parseBlock: { (nodeParser, request, currentNode, decision) in
-		decision.complete("user://info")
-	}))
-}
-
-```
-
-服务调用
-
-```swift
-if let url = URL(string: "<http://china.realword.io/owner/1/info>") {
-	URLServiceRequest(url: url).start { (request) in
-
-	} failure: { (request) in
-
-	} serviceCallback: { (result) in
-		URLServiceRouter.shared.logInfo("\\(String(describing: result))")
-	}
-}
-
-```
-
-如果要内部服务调用
-
-```swift
-// 这里的 params 是支持直接传对象的，能否处理主要看service的实现
-URLServiceRouter.shared.callService(name: "user://info", params: "1") { (service, error) in
-
-} callback: { (result) in
-
-}
-
-```
