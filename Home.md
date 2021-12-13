@@ -1,7 +1,3 @@
-URLServiceRouter 相关讨论可以加我们的QQ群
-
-* URLServiceRouter 技术交流群： 838753206
-
 # URLServiceRouter
 
 URLServiceRouter 是一个基于 URL 用 Swift 写的一个路由分发库，由一个高自由度的 nodeTree 跟 RPC 来实现的。
